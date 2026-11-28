@@ -298,6 +298,7 @@ pub fn build(
                 Some(RunHarness::Claude) => Some(Harness::Claude),
                 Some(RunHarness::Pi) => Some(Harness::Pi),
                 Some(RunHarness::Opencode) => Some(Harness::Opencode),
+                Some(RunHarness::Agy) => Some(Harness::Agy),
                 Some(RunHarness::Shell) => None,
             };
             // The entry point loads the profile again, so its relative
@@ -1319,6 +1320,13 @@ podman run --rm -it --init
 
         let ls = lines(&try_build(&p, &opts(), &e).unwrap());
         assert_eq!(ls.last().unwrap(), "  bree entrypoint -- claude");
+
+        let o = RunOpts {
+            harness: Some(RunHarness::Agy),
+            ..opts()
+        };
+        let ls = lines(&try_build(&p, &o, &e).unwrap());
+        assert_eq!(ls.last().unwrap(), "  bree entrypoint -- agy");
 
         let o = RunOpts {
             harness: Some(RunHarness::Shell),

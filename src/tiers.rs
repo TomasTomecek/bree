@@ -21,6 +21,7 @@ pub struct Tier {
     claude: Option<String>,
     pi: Option<String>,
     opencode: Option<String>,
+    agy: Option<String>,
 }
 
 impl Tier {
@@ -30,6 +31,7 @@ impl Tier {
             Harness::Claude => &self.claude,
             Harness::Pi => &self.pi,
             Harness::Opencode => &self.opencode,
+            Harness::Agy => &self.agy,
         };
         own.as_deref().or(self.model.as_deref()).unwrap_or_default()
     }
@@ -263,14 +265,16 @@ mod tests {
 
     #[test]
     fn fallbacks_resolve_and_ids_and_names_default() {
-        let text = "pools:\n  p:\n    big: {model: m, name: Big, pi: prov/m}\n    plain: {model: q}\n    medium: {fallback: big}\n    small: {fallback: medium}\n";
+        let text = "pools:\n  p:\n    big: {model: m, name: Big, pi: prov/m, agy: agy-m}\n    plain: {model: q}\n    medium: {fallback: big}\n    small: {fallback: medium}\n";
         let tiers = one("resolve", text).unwrap();
         let p = tiers.pool("p").unwrap();
         let small = p.resolve("small").unwrap();
         assert_eq!((small.id(Harness::Claude), small.display()), ("m", "Big"));
         assert_eq!(small.id(Harness::Pi), "prov/m");
+        assert_eq!(small.id(Harness::Agy), "agy-m");
         let plain = p.resolve("plain").unwrap();
         assert_eq!((plain.id(Harness::Opencode), plain.display()), ("q", "q"));
+        assert_eq!(plain.id(Harness::Agy), "q");
         assert!(p.resolve("nope").is_none());
         assert_eq!(p.tier_names(), ["big", "plain", "medium", "small"]);
     }

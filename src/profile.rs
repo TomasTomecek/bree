@@ -18,6 +18,7 @@ pub enum Harness {
     Claude,
     Pi,
     Opencode,
+    Agy,
 }
 
 impl Harness {
@@ -26,10 +27,16 @@ impl Harness {
             Harness::Claude => "claude",
             Harness::Pi => "pi",
             Harness::Opencode => "opencode",
+            Harness::Agy => "agy",
         }
     }
 
-    pub const ALL: [Harness; 3] = [Harness::Claude, Harness::Pi, Harness::Opencode];
+    pub const ALL: [Harness; 4] = [
+        Harness::Claude,
+        Harness::Pi,
+        Harness::Opencode,
+        Harness::Agy,
+    ];
 
     pub fn from_name(name: &str) -> Option<Harness> {
         Harness::ALL.into_iter().find(|h| h.name() == name)
@@ -91,6 +98,8 @@ pub struct PerHarness<T: Default> {
     pub pi: T,
     #[serde(default)]
     pub opencode: T,
+    #[serde(default)]
+    pub agy: T,
 }
 
 impl<T: Default> PerHarness<T> {
@@ -99,6 +108,7 @@ impl<T: Default> PerHarness<T> {
             Harness::Claude => &self.claude,
             Harness::Pi => &self.pi,
             Harness::Opencode => &self.opencode,
+            Harness::Agy => &self.agy,
         }
     }
 
@@ -107,6 +117,7 @@ impl<T: Default> PerHarness<T> {
             Harness::Claude => &mut self.claude,
             Harness::Pi => &mut self.pi,
             Harness::Opencode => &mut self.opencode,
+            Harness::Agy => &mut self.agy,
         }
     }
 }
@@ -496,12 +507,14 @@ fn check_blocks(file: &str, list: &str, names: &[String], prefixes: bool) -> Res
     for entry in names {
         let name = match entry.split_once(':') {
             Some((h, n)) if prefixes => {
-                if !matches!(h, "claude" | "pi" | "opencode") {
+                if !matches!(h, "claude" | "pi" | "opencode" | "agy") {
                     return Err(bad(
                         file,
                         None,
                         list,
-                        format!("`{entry}`: the prefix before `:` must be claude, pi or opencode"),
+                        format!(
+                            "`{entry}`: the prefix before `:` must be claude, pi, opencode or agy"
+                        ),
                     ));
                 }
                 n
@@ -601,7 +614,7 @@ fn validate(raw: RawProfile, name: &str, file: &str, env: &Env) -> Result<Profil
             check_blocks(file, list, names, true)?;
         }
     }
-    for h in [Harness::Claude, Harness::Pi, Harness::Opencode] {
+    for h in Harness::ALL {
         check_harness_command(file, h, raw.harness_command.get(h))?;
         check_blocks(
             file,
@@ -968,7 +981,7 @@ fn validate_secret(
         }
     };
     check_env_names(file, line, &format!("{path}.env"), &s.env)?;
-    for h in [Harness::Claude, Harness::Pi, Harness::Opencode] {
+    for h in Harness::ALL {
         check_env_names(
             file,
             line,
@@ -993,7 +1006,7 @@ fn validate_secret(
     };
     let nowhere = source != SecretSource::Broker
         && s.env.is_empty()
-        && [Harness::Claude, Harness::Pi, Harness::Opencode]
+        && Harness::ALL
             .iter()
             .all(|h| s.harness_env.get(*h).is_empty())
         && mount.is_none();
@@ -1245,7 +1258,7 @@ mod tests {
     fn bad_harness_prefix_is_an_error() {
         fails(
             &with("rules: [vim:core]\n"),
-            "rules: `vim:core`: the prefix before `:` must be claude, pi or opencode",
+            "rules: `vim:core`: the prefix before `:` must be claude, pi, opencode or agy",
         );
         fails(
             &with("rules: [\"claude:\"]\n"),
@@ -1253,6 +1266,18 @@ mod tests {
         );
         fails(&with("skills: [a/b]\n"), "`a/b` is not a block name");
         assert!(parse(&with("rules: [claude:core]\n")).is_ok());
+        assert!(parse(&with("rules: [agy:core]\n")).is_ok());
+    }
+
+    #[test]
+    fn agy_harness_and_per_harness_keys_parse() {
+        let p = parse(
+            "harness: agy\nharnesses: [agy]\nharness-command:\n  agy: [agy, --mode, auto]\n",
+        )
+        .unwrap();
+        assert_eq!(p.harness, Some(Harness::Agy));
+        assert_eq!(p.harnesses, [Harness::Agy]);
+        assert_eq!(p.harness_command.agy, ["agy", "--mode", "auto"]);
     }
 
     #[test]

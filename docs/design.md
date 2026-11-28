@@ -5,7 +5,7 @@ design is a change of this file first.
 
 ## What bree does
 
-bree runs a coding agent (Claude Code, pi or opencode) in a rootless podman
+bree runs a coding agent (Claude Code, pi, opencode or agy) in a rootless podman
 container, set up from a profile, and renders the agent's configuration from
 building blocks the profile names. It replaces two things that tend to grow
 separately: a shell wrapper with one hardcoded work setup, and a Makefile recipe
@@ -37,13 +37,13 @@ to your hosts. Anyone can point bree at their own tree.
 
 | Term | Meaning |
 |---|---|
-| harness | A coding agent CLI: `claude` (Claude Code), `pi`, `opencode`. |
+| harness | A coding agent CLI: `claude` (Claude Code), `pi`, `opencode`, `agy` (Antigravity CLI). |
 | config root | A directory with `profiles/` and the blocks (`rules/`, `skills/`, `commands/`, `settings/`, `files/`), and optionally `tiers.yaml` and `capture.yaml`. bree reads one or more roots. |
 | block | One named piece of configuration in a root: a rules fragment, a skill, a command, a settings patch for one harness, or a bundle of plain files for one harness. |
 | profile | A YAML file in `profiles/` that names its blocks explicitly, the harness, the inference pool, and how the container is set up. `work` and `home` are profiles. |
 | tier | A model size a prompt or setting names (`big`, `medium`, `small`) instead of a model. |
 | pool | One inference provider's mapping from tiers to models (`claude`, `corp`, `llama`). |
-| target | Where rendered files go: `container` (the profile's state directory, mounted into the container) or `host` (`~/.claude`, `~/.pi/agent`, `~/.config/opencode`). |
+| target | Where rendered files go: `container` (the profile's state directory, mounted into the container) or `host` (`~/.claude`, `~/.pi/agent`, `~/.config/opencode`, `~/.gemini/antigravity-cli`). |
 | state directory | The profile's persistent home inside the container, on the host under `~/.local/share/bree/state/<profile>/`. |
 
 ## CLI
@@ -68,7 +68,7 @@ same way and `bree run claude` works with the default profile.
 
 ### `bree run [HARNESS] [-- ARGS...]`
 
-Starts `HARNESS` (`claude`, `pi`, `opencode` or `shell` for bash) in the
+Starts `HARNESS` (`claude`, `pi`, `opencode`, `agy` or `shell` for bash) in the
 profile's container, in the current directory. Without `HARNESS` it starts the
 profile's `harness`. `ARGS` go to the harness. A profile's
 `harness-command.<harness>` replaces the argv bree starts; `ARGS` are appended
@@ -709,16 +709,16 @@ where `settings/claude/host-a.json` holds that host's settings patch.
 ## What the renderer writes
 
 Per harness, relative to the harness directory. The directory is `~/.claude`,
-`~/.pi/agent` or `~/.config/opencode` under the container home (container
-target) or the host home (host target).
+`~/.pi/agent`, `~/.config/opencode` or `~/.gemini/antigravity-cli` under the
+container home (container target) or the host home (host target).
 
-| Source | Claude Code (`~/.claude`) | pi (`~/.pi/agent`) | opencode (`~/.config/opencode`) |
-|---|---|---|---|
-| rules | `CLAUDE.md` | `AGENTS.md` | `AGENTS.md` |
-| skills | `skills/<skill>/` | `skills/<skill>/` | `skills/<skill>/` (opencode 2.2.6 reads both `skill/` and `skills/` in its config directory) |
-| commands | `commands/<name>.md` | `prompts/<name>.md` | `command/<name>.md` |
-| settings | `settings.json` | `settings.json` | `opencode.json` |
-| files | `files/claude/<name>/*` as is | `files/pi/<name>/*` as is (`APPEND_SYSTEM.md`, `models.json`, `auth.json`) | `files/opencode/<name>/*` as is |
+| Source | Claude Code (`~/.claude`) | pi (`~/.pi/agent`) | opencode (`~/.config/opencode`) | agy (`~/.gemini/antigravity-cli`) |
+|---|---|---|---|---|
+| rules | `CLAUDE.md` | `AGENTS.md` | `AGENTS.md` | `AGENTS.md` |
+| skills | `skills/<skill>/` | `skills/<skill>/` | `skills/<skill>/` (opencode 2.2.6 reads both `skill/` and `skills/` in its config directory) | `skills/<skill>/` |
+| commands | `commands/<name>.md` | `prompts/<name>.md` | `command/<name>.md` | `commands/<name>.md` |
+| settings | `settings.json` | `settings.json` | `opencode.json` | `settings.json` |
+| files | `files/claude/<name>/*` as is | `files/pi/<name>/*` as is (`APPEND_SYSTEM.md`, `models.json`, `auth.json`) | `files/opencode/<name>/*` as is | `files/agy/<name>/*` as is |
 
 For Claude Code on a pool other than `claude`, the renderer also sets
 `env.ANTHROPIC_DEFAULT_OPUS_MODEL`, `env.ANTHROPIC_DEFAULT_SONNET_MODEL` and
@@ -889,7 +889,8 @@ is captured; `--dry-run` and refused files keep it.
 ### Host target
 
 `render --target host` applies the managed-copy rule (above, `bree render`) to
-`~/.claude`, `~/.pi/agent` and `~/.config/opencode`. It decides every file
+`~/.claude`, `~/.pi/agent`, `~/.config/opencode` and `~/.gemini/antigravity-cli`.
+It decides every file
 before it writes any. A rendered file is `installed` when it is not there,
 `current` when it already is what the render would write (and executable,
 where the render says so), `updated` when it differs and is
@@ -1014,7 +1015,7 @@ pools:
 ```
 
 A tier entry is either `model` (the id), with optional per-harness ids under the
-harness name (`claude`, `pi`, `opencode`; opencode and pi address models as
+harness name (`claude`, `pi`, `opencode`, `agy`; opencode and pi address models as
 `provider/model`) and an optional `name` (the display name, which defaults to
 the model id), or `fallback` alone, naming another tier of the same pool whose
 entry is used as a whole. Fallback chains are followed until a tier with a
@@ -1114,7 +1115,8 @@ with the broker and passes its short-lived token instead, are the later step.
 
 - Fedora (the current release; 45 today);
 - the harnesses, each pinned: Claude Code (by the installer's version argument,
-  auto-updater off), pi and opencode (npm, pinned versions);
+  auto-updater off), pi and opencode (npm, pinned versions), and agy
+  (Antigravity CLI);
 - nested rootless podman with `containers/*.conf` settings based on those of
   `quay.io/podman/stable`, and `rpm --setcaps shadow-utils` for `newuidmap`.
   Since the image has no home of its own, the settings that would live in the

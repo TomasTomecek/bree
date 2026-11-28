@@ -85,6 +85,7 @@ pub enum Harness {
     Claude,
     Pi,
     Opencode,
+    Agy,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -92,6 +93,7 @@ pub enum RunHarness {
     Claude,
     Pi,
     Opencode,
+    Agy,
     /// bash
     Shell,
 }

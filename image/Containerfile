@@ -54,6 +54,11 @@ RUN npm install -g "@opencode/cli@$OPENCODE_VERSION" \
     && npm cache clean --force \
     && opencode --version
 
+# Antigravity CLI (agy).
+RUN curl -fsSL https://antigravity.google/cli/install.sh | bash -s -- -d /usr/local/bin \
+    && rm -rf /root/.gemini \
+    && agy --version
+
 # gws (googleworkspace/cli), pinned by the release version. The archives are
 # per architecture and the musl build is static, so it runs on this glibc image
 # and on downstream images whatever their libc. Only the binary goes in; gws

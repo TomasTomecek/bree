@@ -117,6 +117,7 @@ pub fn harness_dir(h: Harness) -> &'static str {
         Harness::Claude => ".claude",
         Harness::Pi => ".pi/agent",
         Harness::Opencode => ".config/opencode",
+        Harness::Agy => ".gemini/antigravity-cli",
     }
 }
 
@@ -132,6 +133,7 @@ fn commands_dir(h: Harness) -> &'static str {
         Harness::Claude => "commands",
         Harness::Pi => "prompts",
         Harness::Opencode => "command",
+        Harness::Agy => "commands",
     }
 }
 
@@ -1401,16 +1403,17 @@ mod tests {
     }
 
     #[test]
-    fn rules_of_pi_and_opencode_go_to_agents_md_and_no_rules_no_file() {
+    fn rules_of_pi_opencode_and_agy_go_to_agents_md_and_no_rules_no_file() {
         let t = TempDir::new("agents");
         let r = root(&t, "r", BASIC);
         let out = do_render(
             &t,
             std::slice::from_ref(&r),
-            "harness: pi\nharnesses: [pi, opencode]\nrules: [a]\n",
+            "harness: pi\nharnesses: [pi, opencode, agy]\nrules: [a]\n",
         );
         assert_eq!(text(&out, Harness::Pi, "AGENTS.md"), "alpha\n");
         assert_eq!(text(&out, Harness::Opencode, "AGENTS.md"), "alpha\n");
+        assert_eq!(text(&out, Harness::Agy, "AGENTS.md"), "alpha\n");
         let out = do_render(&t, &[r], "harness: pi\n");
         assert!(paths(&out, Harness::Pi).is_empty());
     }
@@ -1608,6 +1611,32 @@ mod tests {
         let out = do_render(&t, &[r], "harness: opencode\nsettings:\n  opencode: [a]\n");
         assert_eq!(
             text(&out, Harness::Opencode, "opencode.json"),
+            "{\n  \"a\": 1\n}\n"
+        );
+    }
+
+    #[test]
+    fn agy_renders_to_antigravity_cli_dir() {
+        assert_eq!(harness_dir(Harness::Agy), ".gemini/antigravity-cli");
+        let t = TempDir::new("agy");
+        let r = root(
+            &t,
+            "r",
+            &[
+                ("rules/a.md", "alpha"),
+                ("commands/c.md", "cmd"),
+                ("settings/agy/s.json", r#"{"a":1}"#),
+            ],
+        );
+        let out = do_render(
+            &t,
+            &[r],
+            "harness: agy\nrules: [a]\ncommands: [c]\nsettings:\n  agy: [s]\n",
+        );
+        assert_eq!(text(&out, Harness::Agy, "AGENTS.md"), "alpha\n");
+        assert_eq!(text(&out, Harness::Agy, "commands/c.md"), "cmd");
+        assert_eq!(
+            text(&out, Harness::Agy, "settings.json"),
             "{\n  \"a\": 1\n}\n"
         );
     }

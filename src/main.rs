@@ -165,6 +165,7 @@ impl From<cli::Harness> for profile::Harness {
             cli::Harness::Claude => profile::Harness::Claude,
             cli::Harness::Pi => profile::Harness::Pi,
             cli::Harness::Opencode => profile::Harness::Opencode,
+            cli::Harness::Agy => profile::Harness::Agy,
         }
     }
 }
