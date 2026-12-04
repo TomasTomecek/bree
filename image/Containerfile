@@ -10,8 +10,11 @@ FROM fedora:45
 
 # git-core ... less, procps-ng, openssh-clients: what the harnesses call.
 # gh: the GitHub CLI, for GitHub work.
-# nodejs-full-i18n: Fedora's node is built with small ICU and segfaults on
-# Intl.Segmenter (used by pi's TUI) without the full data, a weak dependency.
+# nodejs24*: node 24 LTS with npm 11. The -bin subpackages ship the plain
+# /usr/bin/node, npm and npx; the base packages have only node-24, npm-24 and
+# npx-24. nodejs24-full-i18n: Fedora's node is built with small ICU and
+# segfaults on Intl.Segmenter (used by pi's TUI) without the full data, a weak
+# dependency.
 # fd-find, ripgrep: pi's find and grep tools; without them pi downloads them
 # from GitHub on start.
 # podman: nested rootless containers. rpm --setcaps: the fedora base image
@@ -21,7 +24,7 @@ RUN dnf install -y --setopt=install_weak_deps=False \
         git-core jq make diffutils findutils which less file procps-ng \
         openssh-clients gh \
         podman \
-        nodejs npm nodejs-full-i18n \
+        nodejs24 nodejs24-bin nodejs24-npm nodejs24-npm-bin nodejs24-full-i18n \
         fd-find ripgrep \
     && dnf clean all \
     && rpm --setcaps shadow-utils

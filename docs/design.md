@@ -1147,8 +1147,8 @@ with the broker and passes its short-lived token instead, are the later step.
   Since the image has no home of its own, the settings that would live in the
   user's `~/.config/containers` go to `/etc/containers` (`image/containers/`);
 - the generic tools the harnesses call: git, jq, make, diffutils, findutils,
-  which, less, file, procps-ng, openssh-clients, ripgrep, fd-find, nodejs with
-  full ICU;
+  which, less, file, procps-ng, openssh-clients, ripgrep, fd-find, node 24 with
+  npm 11 and full ICU;
 - `gws` (googleworkspace/cli), pinned by release version; a generic tool for
   now, until the base image can be extended per profile (issue #2);
 - `jira-cli` (ankitpokhrel/jira-cli), pinned by release version for the same
