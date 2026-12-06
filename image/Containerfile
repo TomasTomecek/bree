@@ -33,7 +33,7 @@ RUN dnf install -y --setopt=install_weak_deps=False \
 # reviewed one-line change. The installer puts a versioned binary under /root:
 # keep only the binary, since /root is not the user's home here.
 # DISABLE_AUTOUPDATER keeps the running CLI at the pin.
-ARG CLAUDE_CODE_VERSION=2.1.334
+ARG CLAUDE_CODE_VERSION=2.1.337
 ENV DISABLE_AUTOUPDATER=1
 RUN curl -fsSL https://claude.ai/install.sh | bash -s "$CLAUDE_CODE_VERSION" \
     && install -m 0755 "$(readlink -f /root/.local/bin/claude)" /usr/local/bin/claude \
@@ -41,7 +41,7 @@ RUN curl -fsSL https://claude.ai/install.sh | bash -s "$CLAUDE_CODE_VERSION" \
     && claude --version | grep -qF "$CLAUDE_CODE_VERSION "
 
 # pi, pinned. It needs node >= 22.19.
-ARG PI_VERSION=1.4.0
+ARG PI_VERSION=1.8.0
 RUN node -e 'const [a, b] = process.versions.node.split(".").map(Number); \
         if (a < 22 || (a === 22 && b < 19)) { console.error("pi needs node >= 22.19, got " + process.version); process.exit(1); }' \
     && npm install -g --ignore-scripts "@earendil-works/pi-coding-agent@$PI_VERSION" \
@@ -51,7 +51,7 @@ RUN node -e 'const [a, b] = process.versions.node.split(".").map(Number); \
 # opencode 2 (@opencode/cli; opencode-ai is the 1.x line), pinned. Its
 # postinstall swaps bin/opencode.exe for the native binary from the matching
 # @opencode/cli-linux-* package, so it cannot take --ignore-scripts like pi.
-ARG OPENCODE_VERSION=2.2.6
+ARG OPENCODE_VERSION=2.4.5
 ENV OPENCODE_DISABLE_AUTOUPDATE=1
 RUN npm install -g "@opencode/cli@$OPENCODE_VERSION" \
     && npm cache clean --force \
@@ -65,13 +65,13 @@ RUN npm install -g "@opencode/cli@$OPENCODE_VERSION" \
 # https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_<amd64|arm64>.json.
 # AGY_CLI_DISABLE_AUTO_UPDATE keeps the running CLI at the pin; without it agy
 # tries to replace its own binary in the background.
-ARG AGY_VERSION=1.5.19
-ARG AGY_BUILD=4821414830800896
+ARG AGY_VERSION=1.5.25
+ARG AGY_BUILD=4542227695927296
 ENV AGY_CLI_DISABLE_AUTO_UPDATE=true
 RUN machine=$(uname -m) \
     && case "$machine" in \
-         x86_64) dir=linux-x64 file=cli_linux_x64 sha=8160da6ceef2b7b62bb4a630b54b3fb4ee5283377509230736880c4ba4815e848a25cf346954a98134b647eb2f5d34e0364e77fbf74367ffd7dc29c525ddd82d ;; \
-         aarch64) dir=linux-arm file=cli_linux_arm64 sha=eeecedfc2a63af281e245d73bb69f949a17c6d3ebcd3d023220056ddcc05e204a00d1d0ea77f68741b2fc15a1f66f740bc0e3bf800d734721c60938e61653010 ;; \
+         x86_64) dir=linux-x64 file=cli_linux_x64 sha=b14aeb6be86ba4111ed327e18c6b7b624bb17d34dbf9d72b9e3abb77af7caf1108a45fe6f480764f1e95adeb684bc4112642bc0ce4d5a7637a6eef74edf85e0a ;; \
+         aarch64) dir=linux-arm file=cli_linux_arm64 sha=dc0b974affde9623b159eec34d72fd48f0d220538a7fa60c68ff78615e65b732a3e02069f0c46c3c7d25493a19f9a6da6fe60dd71d35dc3eb1dc5718b747d446 ;; \
          *) echo "agy: unsupported architecture $machine" >&2; exit 1 ;; \
        esac \
     && curl -fsSLo /tmp/agy.tar.gz \
