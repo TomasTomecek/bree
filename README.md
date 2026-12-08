@@ -24,8 +24,8 @@ bree -p home check --target host # exit 1 when rendered files are stale
 - **The agent does not get your home.** The container's home is a state
   directory of the profile. Your real home never reaches the container: only
   the mounts the profile names, the current directory, the host's gws login,
-  jira-cli's netrc and gh config, and the host's `~/.ssh` when the profile asks
-  for it, do.
+  jira-cli's netrc and config and gh config, and the host's `~/.ssh` when the
+  profile asks for it, do.
 - **One tool, several setups.** A profile says which blocks, which harness,
   which inference pool, and which mounts, secrets and network the container
   gets, so `work` and `home` are two profiles of the same tool, not two
@@ -89,7 +89,7 @@ it is there. The agent can use the login and cannot change it:
 | Tool | For | Shared from the host |
 |---|---|---|
 | `gh` | GitHub | `~/.config/gh/config.yml` and `hosts.yml` |
-| `jira` ([jira-cli](https://github.com/ankitpokhrel/jira-cli)) | Jira | `~/.netrc`, where jira-cli reads its API token |
+| `jira` ([jira-cli](https://github.com/ankitpokhrel/jira-cli)) | Jira | `~/.netrc` for the API token and `~/.config/.jira/` for the configuration |
 | `gws` ([googleworkspace/cli](https://github.com/googleworkspace/cli)) | Google Workspace | the credentials in `~/.config/gws/` |
 
 A login that is not on the host is not mounted, so a host without `gh` set up

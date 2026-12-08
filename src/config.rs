@@ -277,8 +277,8 @@ pub mod testutil {
 
     /// An environment for tests: home /home/alice, cwd /home/alice/src/shared, user
     /// alice, `/etc/localtime` present, every path existing except the host's
-    /// gws and gh logins and jira-cli's netrc, which a test adds when it wants
-    /// the automatic mounts.
+    /// gws and gh logins and jira-cli's netrc and config, which a test adds
+    /// when it wants the automatic mounts.
     pub fn env() -> Env {
         Env {
             home: PathBuf::from("/home/alice"),
@@ -289,6 +289,7 @@ pub mod testutil {
             path_exists: Box::new(|p| {
                 !p.starts_with("/home/alice/.config/gws")
                     && !p.starts_with("/home/alice/.config/gh")
+                    && !p.starts_with("/home/alice/.config/.jira")
                     && p != Path::new("/home/alice/.netrc")
             }),
             relative_to: None,
