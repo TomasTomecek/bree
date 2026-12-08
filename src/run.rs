@@ -176,10 +176,11 @@ fn describe_source(s: &Secret) -> String {
 }
 
 /// The host's logins for the tools in the image: gws's plaintext credentials,
-/// or its encrypted pair when both files are present, jira-cli's `~/.netrc`,
-/// and gh's configuration and hosts files. They are mounted at the same path
-/// under the container home; gws's token cache and gh's state stay in the
-/// state directory, so refreshes write there and not to the host.
+/// or its encrypted pair when both files are present, jira-cli's `~/.netrc`
+/// and `~/.config/.jira` configuration directory, and gh's configuration and
+/// hosts files. They are mounted at the same path under the container home;
+/// gws's token cache and gh's state stay in the state directory, so refreshes
+/// write there and not to the host.
 fn host_logins(home: &Path, env: &Env) -> Vec<(PathBuf, String)> {
     let mut files = Vec::new();
     let gws = home.join(".config/gws");
@@ -197,6 +198,13 @@ fn host_logins(home: &Path, env: &Env) -> Vec<(PathBuf, String)> {
     let netrc = home.join(".netrc");
     if env.exists(&netrc) {
         files.push((netrc, "the host's netrc (jira-cli login)".to_string()));
+    }
+    // The directory and not the single `.config.yml`, so a config the host
+    // replaces atomically still reaches the container; without it jira-cli
+    // knows neither the server nor the login and never reads the netrc.
+    let jira = home.join(".config/.jira");
+    if env.exists(&jira.join(".config.yml")) {
+        files.push((jira, "the host's jira-cli config".to_string()));
     }
     let gh = home.join(".config/gh");
     for name in ["config.yml", "hosts.yml"] {
@@ -1111,6 +1119,61 @@ podman run --rm -it --init
         assert_eq!(
             vs.last().unwrap(),
             "  -v /home/alice/.netrc:/home/alice/.netrc:ro"
+        );
+    }
+
+    #[test]
+    fn host_jira_cli_config_is_mounted_read_only() {
+        let mut e = env();
+        e.path_exists = Box::new(|p| {
+            p == Path::new("/home/alice/.netrc") || p.starts_with("/home/alice/.config/.jira")
+        });
+        let p = load(&minimal(""), "p", &e);
+        let inv = try_build(&p, &opts(), &e).unwrap();
+        let vs: Vec<_> = lines(&inv)
+            .into_iter()
+            .filter(|l| l.contains("-v "))
+            .collect();
+        assert_eq!(
+            vs.last().unwrap(),
+            "  -v /home/alice/.config/.jira:/home/alice/.config/.jira:ro"
+        );
+    }
+
+    #[test]
+    fn host_jira_cli_config_without_the_file_is_not_mounted() {
+        let mut e = env();
+        e.path_exists = Box::new(|p| p == Path::new("/home/alice/.config/.jira"));
+        let p = load(&minimal(""), "p", &e);
+        let inv = try_build(&p, &opts(), &e).unwrap();
+        assert!(
+            !lines(&inv).iter().any(|l| l.contains(".config/.jira")),
+            "{}",
+            inv.render()
+        );
+    }
+
+    #[test]
+    fn profile_mount_wins_over_the_host_jira_cli_config() {
+        let mut e = env();
+        e.path_exists =
+            Box::new(|p| p.starts_with("/home/alice/.config/.jira") || p == Path::new("/srv/jira"));
+        let p = load(
+            &minimal("mounts:\n  - host: /srv/jira\n    container: ~/.config/.jira\n"),
+            "p",
+            &e,
+        );
+        let inv = try_build(&p, &opts(), &e).unwrap();
+        let ls = lines(&inv);
+        assert!(
+            ls.contains(&"  -v /srv/jira:/home/alice/.config/.jira:z".to_string()),
+            "{ls:?}"
+        );
+        assert!(
+            !ls.contains(
+                &"  -v /home/alice/.config/.jira:/home/alice/.config/.jira:ro".to_string()
+            ),
+            "{ls:?}"
         );
     }
 

@@ -103,8 +103,8 @@ RUN machine=$(uname -m) \
 
 # jira-cli, pinned by release version. The releases are per architecture and
 # the Go binary is static, so it needs no runtime libraries. The API token comes
-# from the host's ~/.netrc, which `bree run` mounts; the configuration is the
-# profile's.
+# from the host's ~/.netrc and the configuration from the host's
+# ~/.config/.jira, which `bree run` mounts.
 ARG JIRA_CLI_VERSION=1.7.0
 RUN machine=$(uname -m) \
     && case "$machine" in \

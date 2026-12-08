@@ -612,8 +612,9 @@ Mounts, in this order: the state directory as home, each config root read-only
 under `/run/bree/roots/<n>`, the nested storage volume, then the profile's
 mounts, the working directory and `--mount` from the command line, sorted by
 container path so a parent comes before what is under it, and last the
-file-secret mounts, the host's gws login, jira-cli's netrc, the host's gh
-config and, with `container.ssh: ro`, the host's `~/.ssh`. A destination given
+file-secret mounts, the host's gws login, jira-cli's netrc and config, the
+host's gh config and, with `container.ssh: ro`, the host's `~/.ssh`. A
+destination given
 twice is an error, except that the working directory is skipped when a mount
 already covers it, and an automatic host mount is skipped when a mount already
 has its destination.
@@ -1083,9 +1084,13 @@ and not to the host. A profile mount or file secret at one of those
 destinations replaces the automatic mount.
 
 For jira-cli, `bree run` mounts the host's `~/.netrc` read-only at the same path
-under the container home when it exists; jira-cli reads its API token from
-there. A profile mount or file secret at that destination replaces the
-automatic mount.
+under the container home when it exists, and the host's `~/.config/.jira`
+directory with it when it holds `.config.yml`; jira-cli reads its API token
+from the netrc and its server and login from the config, and without the
+config it asks for a token even when the netrc is there. The directory is
+mounted and not the single file, so a config the host replaces atomically still
+reaches the container. A profile mount or file secret at either destination
+replaces the automatic mount.
 
 `bree run` also shares the host's gh configuration and login with the
 container when they are there: `~/.config/gh/config.yml` and
@@ -1152,7 +1157,8 @@ with the broker and passes its short-lived token instead, are the later step.
 - `gws` (googleworkspace/cli), pinned by release version; a generic tool for
   now, until the base image can be extended per profile (issue #2);
 - `jira-cli` (ankitpokhrel/jira-cli), pinned by release version for the same
-  reason; its API token comes from the host's netrc;
+  reason; its API token and configuration come from the host's netrc and
+  `~/.config/.jira`;
 - `gh` (GitHub CLI), from Fedora's `gh` package, for GitHub work; its config
   and login come from the host;
 - the `bree` binary itself as the entry point.
