@@ -131,10 +131,37 @@ fn it_serves_from_ready_until_stdin_closes() {
 
 #[test]
 fn http_route_uses_live_secrets_from_stdin() {
+    use std::net::TcpListener;
+    use std::sync::{Arc, Mutex};
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+    let seen_bg = Arc::clone(&seen);
+    thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut auth = String::new();
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+                if line.to_ascii_lowercase().starts_with("authorization:") {
+                    auth = line.trim().to_string();
+                }
+            }
+            seen_bg.lock().unwrap().push(auth);
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+        }
+    });
+
     let dir = Dir::new();
-    let route = r#"{"type":"http","name":"api","secret":"tok","upstream":"https://h.example","allow":["GET /v1/**"],"deny":["* /v1/admin/**"]}"#;
+    let route = format!(
+        r#"{{"type":"http","name":"api","secret":"tok","upstream":"http://{addr}","allow":["GET /v1/**"],"deny":["* /v1/admin/**"]}}"#
+    );
     let config = format!(
-        "bree-keeper 1\nroute api {}\n{route}\nsecret tok 3\nval\nready - 0\n\n",
+        "bree-keeper 1\nroute api {}\n{route}\nsecret tok 10\nold_secret\nready - 0\n\n",
         route.len()
     );
     let mut child = keeper(&dir.0).spawn().unwrap();
@@ -149,33 +176,45 @@ fn http_route_uses_live_secrets_from_stdin() {
         [json!({"event": "keeper_start", "routes": ["api"]})]
     );
 
-    let mut ask = |req: &str| -> (String, Value, Value) {
+    let send = |req: &str| -> (String, String) {
         let mut stream = UnixStream::connect(dir.0.join("api.sock")).unwrap();
         stream.write_all(req.as_bytes()).unwrap();
         let mut raw = String::new();
         stream.read_to_string(&mut raw).unwrap();
         let (head, body) = raw.split_once("\r\n\r\n").expect(&raw);
-        let status_line = head.lines().next().unwrap().to_string();
-        let body: Value = serde_json::from_str(body).unwrap();
+        (head.lines().next().unwrap().to_string(), body.to_string())
+    };
+    let mut ask = |req: &str| -> (String, String, Value) {
+        let (status, body) = send(req);
         let mut log_line = String::new();
         stderr.read_line(&mut log_line).unwrap();
-        (status_line, body, log(&log_line).pop().unwrap())
+        (status, body, log(&log_line).pop().unwrap())
     };
 
-    // Initial secret from stdin is available immediately at ready, and policy applies.
+    // Denied path never reaches the upstream and logs keeper_refusal.
     let (status, body, entry) = ask("GET /v1/admin/x HTTP/1.1\r\n\r\n");
+    let json_body: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(status, "HTTP/1.1 403 Forbidden");
-    assert_eq!(body["rule"], "denied");
+    assert_eq!(json_body["rule"], "denied");
     assert_eq!(
-        (&entry["status"], &entry["rule"]),
-        (&json!(403), &json!("denied"))
+        (&entry["event"], &entry["status"], &entry["rule"]),
+        (&json!("keeper_refusal"), &json!(403), &json!("denied"))
+    );
+    assert!(seen.lock().unwrap().is_empty());
+
+    // Allowed path forwards with the initial secret from stdin.
+    let (status, body, entry) = ask("GET /v1/items HTTP/1.1\r\n\r\n");
+    assert_eq!((status.as_str(), body.as_str()), ("HTTP/1.1 200 OK", "ok"));
+    assert_eq!(
+        (&entry["event"], &entry["status"]),
+        (&json!("keeper_request"), &json!(200))
+    );
+    assert_eq!(
+        seen.lock().unwrap()[0].to_ascii_lowercase(),
+        "authorization: bearer old_secret"
     );
 
-    let (status, body, _) = ask("GET /v1/items HTTP/1.1\r\n\r\n");
-    assert_eq!(status, "HTTP/1.1 403 Forbidden");
-    assert_eq!(body["detail"], "this route does not forward yet");
-
-    // Clearing the secret via stdin refresh yields 502 secret_unavailable.
+    // Clearing the secret via stdin refresh yields 502 secret_unavailable while health stays 200.
     stdin.write_all(b"refresh tok 0\n\n").unwrap();
     stdin.flush().unwrap();
     let end = Instant::now() + Duration::from_secs(5);
@@ -190,37 +229,49 @@ fn http_route_uses_live_secrets_from_stdin() {
         );
         thread::sleep(Duration::from_millis(5));
     };
+    let json_body: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(status, "HTTP/1.1 502 Bad Gateway");
     assert_eq!(
-        body,
+        json_body,
         json!({"error": "secret_unavailable", "detail": "the secret is unavailable"})
     );
     assert_eq!(
-        (&entry["status"], &entry["rule"]),
-        (&json!(502), &json!("secret_unavailable"))
+        (&entry["event"], &entry["status"]),
+        (&json!("keeper_request"), &json!(502))
+    );
+    assert_eq!(
+        send("GET /keeper/health HTTP/1.1\r\n\r\n"),
+        ("HTTP/1.1 200 OK".into(), r#"{"ok":true}"#.into())
     );
 
-    // Restoring the secret via stdin refresh clears the 502.
-    stdin.write_all(b"refresh tok 3\nnew\n").unwrap();
+    // Restoring the secret via stdin refresh forwards with the new value.
+    stdin.write_all(b"refresh tok 10\nnew_secret\n").unwrap();
     stdin.flush().unwrap();
     let end = Instant::now() + Duration::from_secs(5);
-    let (status, body, _) = loop {
+    loop {
         let reply = ask("GET /v1/items HTTP/1.1\r\n\r\n");
-        if reply.0 == "HTTP/1.1 403 Forbidden" {
-            break reply;
+        if reply.0 == "HTTP/1.1 200 OK" {
+            assert_eq!(reply.1, "ok");
+            break;
         }
         assert!(
             Instant::now() < end,
             "refresh to non-empty secret did not reach server: {reply:?}"
         );
         thread::sleep(Duration::from_millis(5));
-    };
-    assert_eq!(status, "HTTP/1.1 403 Forbidden");
-    assert_eq!(body["detail"], "this route does not forward yet");
+    }
+    assert_eq!(
+        seen.lock().unwrap().last().unwrap().to_ascii_lowercase(),
+        "authorization: bearer new_secret"
+    );
 
     drop(stdin);
     let mut rest = String::new();
     stderr.read_to_string(&mut rest).unwrap();
+    assert!(
+        !rest.contains("old_secret") && !rest.contains("new_secret"),
+        "{rest}"
+    );
     assert_eq!(
         log(&rest),
         [json!({"event": "keeper_stop", "reason": "eof"})]

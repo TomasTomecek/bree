@@ -18,11 +18,13 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use super::Secrets;
+use super::http::{forward, load_system_certs};
 use super::log::Log;
 use super::request::{Ask, Head, Refusal, bad_request, decode_path, parse, refused};
 use super::route::{Kind, Route, check_policy};
 use crate::error::{Error, Result};
 use crate::render::hex;
+use ureq::tls::Certificate;
 
 /// The limits per agent: open connections, and bytes of request bodies in memory.
 const MAX_CONNECTIONS: usize = 64;
@@ -42,6 +44,7 @@ type Answer<T> = std::result::Result<T, Refusal>;
 struct Agent {
     log: Arc<Log>,
     secrets: Secrets,
+    roots: Arc<Vec<Certificate<'static>>>,
     run: Mutex<Option<String>>,
     connections: Arc<AtomicUsize>,
     bytes: Arc<AtomicUsize>,
@@ -82,6 +85,7 @@ impl Server {
         let agent = Arc::new(Agent {
             log,
             secrets,
+            roots: load_system_certs()?,
             run: Mutex::default(),
             connections: Arc::default(),
             bytes: Arc::default(),
@@ -142,6 +146,7 @@ fn accept(listener: &UnixListener, route: &Arc<Route>, agent: &Arc<Agent>) {
             stream,
             head: None,
             body: None,
+            drain: true,
             shares: Vec::new(),
         };
         if let Some(share) = Share::take(&agent.connections, 1, MAX_CONNECTIONS) {
@@ -175,6 +180,7 @@ struct Client {
     stream: UnixStream,
     head: Option<Head>,
     body: Option<Vec<u8>>,
+    drain: bool,
     /// What this client takes of the agent's limits.
     shares: Vec<Share>,
 }
@@ -182,7 +188,8 @@ struct Client {
 impl Client {
     fn serve(mut self) {
         match self.answer() {
-            Ok(None) => return,
+            Ok(None) if !self.drain => return,
+            Ok(None) => {}
             Ok(Some(answer)) => self.respond(200, &answer),
             Err(refusal) => self.refuse(refusal),
         }
@@ -212,15 +219,20 @@ impl Client {
         Ok(read)
     }
 
-    /// Reads one request and applies the request rules and route policy.
-    /// `None` is a connection that ended without a request.
+    /// Reads one request and applies the request rules and route handler.
+    /// `None` means no JSON answer is left to send (empty connection or already
+    /// answered by forwarding).
     fn answer(&mut self) -> Answer<Option<Value>> {
         let end = Instant::now() + HEAD_TIME;
         let mut buf = Vec::new();
         let (head, head_length) = loop {
             if self.read(&mut buf, usize::MAX, end, LATE_HEAD)? == 0 {
                 let cut = Err(bad_request("the connection ended in the head"));
-                return if buf.is_empty() { Ok(None) } else { cut };
+                if buf.is_empty() {
+                    self.drain = false;
+                    return Ok(None);
+                }
+                return cut;
             }
             if let Some(parsed) = parse(&buf)? {
                 break parsed;
@@ -252,6 +264,7 @@ impl Client {
         }
         if let Kind::Http { allow, deny, .. } = &self.route.kind {
             let head = self.head.as_ref().expect("head was parsed");
+            let body = self.body.as_deref().unwrap_or_default();
             let decoded = decode_path(&head.target)?;
             check_policy(allow, deny, &head.method, &decoded).map_err(|r| {
                 let detail = if r == "denied" {
@@ -261,23 +274,51 @@ impl Client {
                 };
                 refused(r, detail)
             })?;
-            let has_secret = self.route.secret.as_deref().is_some_and(|name| {
-                let map = self
-                    .agent
+            let secret = self.route.secret.as_deref().and_then(|name| {
+                self.agent
                     .secrets
                     .read()
-                    .unwrap_or_else(PoisonError::into_inner);
-                map.get(name).is_some_and(|v| !v.is_empty())
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .get(name)
+                    .cloned()
             });
-            if !has_secret {
-                return Err(Refusal(
-                    502,
-                    "secret_unavailable",
-                    "the secret is unavailable",
-                ));
+            let out = forward(
+                &self.route,
+                &self.agent.roots,
+                head,
+                body,
+                secret.as_deref(),
+                &self.stream,
+            )?;
+            let path: String = decoded.chars().take(300).collect();
+            let run = self.run_tag().clone();
+            self.agent.log.event(
+                "keeper_request",
+                json!({
+                    "agent": null, "route": self.route.name, "run": run, "method": head.method,
+                    "path": path, "status": out.status, "bytes_in": body.len(),
+                    "bytes_out": out.bytes_out, "ms": out.ms,
+                }),
+            );
+            if head.method != "GET" && head.method != "HEAD" {
+                self.agent.log.event(
+                    "keeper_write",
+                    json!({
+                        "agent": null, "route": self.route.name, "run": run, "method": head.method,
+                        "path": path, "status": out.status, "body_bytes": body.len(),
+                        "body_sha256": hex(&Sha256::digest(body)),
+                    }),
+                );
             }
+            if let Some(Refusal(status, code, detail)) = out.error {
+                self.respond(status, &json!({"error": code, "detail": detail}));
+            } else if !out.truncated {
+                let _ = self.stream.shutdown(Shutdown::Write);
+            }
+            self.drain = !out.truncated;
+            return Ok(None);
         }
-        // Upstream forwarding comes next.
+        // The remaining routes' upstreams come in later tasks.
         Err(refused("not_allowed", "this route does not forward yet"))
     }
 

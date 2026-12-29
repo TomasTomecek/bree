@@ -456,7 +456,7 @@ fn http_route_enforces_policy_and_checks_live_secret() {
     std::fs::create_dir(&dir).unwrap();
     let route = Route::from_json(
         serde_json::from_str(
-            r#"{"type":"http","name":"api","secret":"tok","upstream":"https://h.example","allow":["GET /v1/**"],"deny":["* /v1/admin/**"]}"#,
+            r#"{"type":"http","name":"api","secret":"tok","upstream":"http://127.0.0.1:1","allow":["GET /v1/**"],"deny":["* /v1/admin/**"]}"#,
         )
         .unwrap(),
     )
@@ -487,10 +487,7 @@ fn http_route_enforces_policy_and_checks_live_secret() {
         .unwrap()
         .insert("tok".into(), b"val".to_vec());
     let (st, body) = ask("GET /v1/items HTTP/1.1\r\n\r\n");
-    assert_eq!(
-        (st, &body["detail"]),
-        (403, &"this route does not forward yet".into())
-    );
+    assert_eq!((st, &body["error"]), (502, &"upstream_error".into()));
     server.stop(Duration::from_secs(1));
     let _ = std::fs::remove_dir_all(&dir);
 }

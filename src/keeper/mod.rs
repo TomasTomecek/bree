@@ -1,7 +1,8 @@
 //! `bree keeper` (docs/design.md, "The keeper"): the process that holds a run's
 //! secrets outside the agent's container. This is per-run mode with its
-//! sockets, the request rules and route policies; no route forwards yet.
+//! sockets, the request rules and the generic `http` route.
 
+mod http;
 mod log;
 mod protocol;
 mod request;
