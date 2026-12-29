@@ -85,19 +85,12 @@ pub fn forward(
             );
         }
     }
-    let fail = |r: Refusal| Outcome {
-        status: r.0,
-        bytes_out: 0,
-        ms: ms(),
-        error: Some(r),
-        truncated: false,
-    };
     let Some(auth_val) = credential_value(value.as_deref(), basic_user.as_deref(), secret) else {
-        return Ok(fail(Refusal(
+        return Err(Refusal(
             502,
             "secret_unavailable",
             "the secret is unavailable",
-        )));
+        ));
     };
     let no_body =
         body.is_empty() && matches!(head.method.as_str(), "GET" | "HEAD" | "DELETE" | "OPTIONS");
@@ -112,7 +105,16 @@ pub fn forward(
     };
     let response = match resp {
         Ok(r) => r,
-        Err(err) => return Ok(fail(map_ureq_error(&err))),
+        Err(err) => {
+            let err = map_ureq_error(&err);
+            return Ok(Outcome {
+                status: err.0,
+                bytes_out: 0,
+                ms: ms(),
+                error: Some(err),
+                truncated: false,
+            });
+        }
     };
     let status = response.status().as_u16();
     let (bytes_out, truncated) = stream_response(response, stream, timeout);

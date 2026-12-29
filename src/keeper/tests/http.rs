@@ -358,12 +358,16 @@ fn allowed_and_refused_methods_paths_and_bad_spellings() {
     );
 
     // Allowed POST logs both keeper_request and keeper_write (never secret or body).
+    let post_body = "private-request-body-marker-not-for-logs-94821";
     let (status, _, _) = keeper.send_raw(
         "api",
-        "POST /v1/items HTTP/1.1\r\nContent-Length: 3\r\n\r\nabc",
+        &format!(
+            "POST /v1/items HTTP/1.1\r\nContent-Length: {}\r\n\r\n{post_body}",
+            post_body.len()
+        ),
     );
     assert_eq!(status, 200);
-    assert_eq!(upstream.take_captured()[0].body, b"abc");
+    assert_eq!(upstream.take_captured()[0].body, post_body.as_bytes());
 
     // Refused by policy (method, outside allow, deny) and every bad spelling:
     // upstream receives zero requests.
@@ -408,14 +412,14 @@ fn allowed_and_refused_methods_paths_and_bad_spellings() {
     assert_eq!(req0["bytes_out"], 2);
     assert_eq!(log[1]["event"], "keeper_request");
     assert_eq!(log[2]["event"], "keeper_write");
-    assert_eq!(log[2]["body_bytes"], 3);
+    assert_eq!(log[2]["body_bytes"], post_body.len());
     assert_eq!(
         log[2]["body_sha256"],
-        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        "126d80590bc1b5de40ea167f3c1bc78c430f7b35c81374f1c9976d4ca090f846"
     );
     let raw_log = String::from_utf8(keeper.log.0.lock().unwrap().clone()).unwrap();
     assert!(!raw_log.contains("s3cr3t"), "{raw_log}");
-    assert!(!raw_log.contains("abc"), "{raw_log}");
+    assert!(!raw_log.contains(post_body), "{raw_log}");
 }
 
 #[test]
@@ -649,13 +653,31 @@ fn upstream_closes_early_timeouts_and_missing_secret() {
     let body: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!((status, &body["error"]), (504, &"upstream_timeout".into()));
 
-    // Missing/empty secret -> 502 secret_unavailable.
-    let (status, _, body) = keeper.send_raw("empty", "GET /any HTTP/1.1\r\n\r\n");
+    // Missing/empty secret -> 502 secret_unavailable, logged as keeper_refusal without forwarding.
+    let hits_before = upstream.hits();
+    let log_before = keeper.log().len();
+    let (status, _, body) = keeper.send_raw(
+        "empty",
+        "POST /any HTTP/1.1\r\nContent-Length: 4\r\n\r\ndata",
+    );
     let body: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(
         (status, &body["error"]),
         (502, &"secret_unavailable".into())
     );
+    assert_eq!(upstream.hits(), hits_before);
+    let log = keeper.log();
+    assert_eq!(log.len(), log_before + 1, "{log:?}");
+    let refusal = &log[log_before];
+    assert_eq!(
+        (&refusal["event"], &refusal["status"], &refusal["rule"]),
+        (
+            &json!("keeper_refusal"),
+            &json!(502),
+            &json!("secret_unavailable")
+        )
+    );
+    assert_eq!(refusal["body_bytes"], 4);
 
     // Secret update via live map takes effect on the next request.
     keeper

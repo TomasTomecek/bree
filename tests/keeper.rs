@@ -236,8 +236,12 @@ fn http_route_uses_live_secrets_from_stdin() {
         json!({"error": "secret_unavailable", "detail": "the secret is unavailable"})
     );
     assert_eq!(
-        (&entry["event"], &entry["status"]),
-        (&json!("keeper_request"), &json!(502))
+        (&entry["event"], &entry["status"], &entry["rule"]),
+        (
+            &json!("keeper_refusal"),
+            &json!(502),
+            &json!("secret_unavailable")
+        )
     );
     assert_eq!(
         send("GET /keeper/health HTTP/1.1\r\n\r\n"),
