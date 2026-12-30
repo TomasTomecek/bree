@@ -117,7 +117,7 @@ pub fn forward(
         }
     };
     let status = response.status().as_u16();
-    let (bytes_out, truncated) = stream_response(response, stream, timeout);
+    let (bytes_out, truncated) = stream_response(response, stream, timeout, &head.method);
     Ok(Outcome {
         status,
         bytes_out,
@@ -131,17 +131,23 @@ fn stream_response(
     response: ureq::http::Response<ureq::Body>,
     stream: &UnixStream,
     timeout: Duration,
+    method: &str,
 ) -> (u64, bool) {
     let status = response.status().as_u16();
     let reason = response.status().canonical_reason().unwrap_or("");
-    let chunked = response
+    let no_body = method == "HEAD" || matches!(status, 100..=199 | 204 | 304);
+    let has_te = response
         .headers()
         .contains_key(ureq::http::header::TRANSFER_ENCODING);
+    let has_cl = response
+        .headers()
+        .contains_key(ureq::http::header::CONTENT_LENGTH);
+    let rechunk = !no_body && (has_te || !has_cl);
     let mut head = format!("HTTP/1.1 {status} {reason}\r\n").into_bytes();
     for (name, val) in response.headers() {
         let lower = name.as_str();
         if matches!(lower, "connection" | "keep-alive" | "transfer-encoding")
-            || (chunked && lower == "content-length")
+            || (has_te && lower == "content-length")
         {
             continue;
         }
@@ -150,24 +156,47 @@ fn stream_response(
         head.extend_from_slice(val.as_bytes());
         head.extend_from_slice(b"\r\n");
     }
+    if rechunk {
+        head.extend_from_slice(b"Transfer-Encoding: chunked\r\n");
+    }
     head.extend_from_slice(b"Connection: close\r\n\r\n");
     let _ = stream.set_write_timeout(Some(timeout.max(Duration::from_secs(30))));
     let (mut bytes_out, mut truncated) = (0u64, (&*stream).write_all(&head).is_err());
-    if !truncated {
+    if !truncated && !no_body {
         let mut reader = response.into_body().into_reader();
         let mut buf = [0u8; 8192];
-        while let Ok(n) = reader.read(&mut buf).map_err(|_| truncated = true) {
-            if n == 0 {
-                break;
-            }
-            if (&*stream).write_all(&buf[..n]).is_err() {
+        loop {
+            let n = match reader.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => n,
+                Err(err) if err.kind() == ErrorKind::Interrupted => continue,
+                Err(_) => {
+                    truncated = true;
+                    break;
+                }
+            };
+            let ok = if rechunk {
+                write_chunk(stream, &buf[..n]).is_ok()
+            } else {
+                (&*stream).write_all(&buf[..n]).is_ok()
+            };
+            if !ok {
                 truncated = true;
                 break;
             }
             bytes_out += n as u64;
         }
+        if !truncated && rechunk && (&*stream).write_all(b"0\r\n\r\n").is_err() {
+            truncated = true;
+        }
     }
     (bytes_out, truncated)
+}
+
+fn write_chunk(mut stream: &UnixStream, data: &[u8]) -> std::io::Result<()> {
+    write!(stream, "{:x}\r\n", data.len())?;
+    stream.write_all(data)?;
+    stream.write_all(b"\r\n")
 }
 
 fn build_agent(timeout: Duration, roots: &Arc<Vec<Certificate<'static>>>) -> ureq::Agent {

@@ -1347,9 +1347,12 @@ a request that passed the request rules:
 - It passes the response back with its status, reason and headers except
   `Connection`, `Keep-Alive` and `Transfer-Encoding` (and `Content-Length`
   when the upstream sent chunks), adds `Connection: close`, and streams the
-  body as it comes, ended by closing the connection. Redirects are never
-  followed: a `3xx` and its `Location` go back unchanged, and so do the
-  upstream's `4xx` and `5xx`, a `429` included.
+  body as it comes. Responses with a body and no `Content-Length` (chunked or
+  close-delimited) are framed with `Transfer-Encoding: chunked`, with the
+  terminating `0` chunk written only after a clean upstream end so a mid-body
+  failure never looks complete. Redirects are never followed: a `3xx` and its
+  `Location` go back unchanged, and so do the upstream's `4xx` and `5xx`, a
+  `429` included.
 
 Per route:
 

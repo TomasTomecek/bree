@@ -237,6 +237,35 @@ fn header<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
         .map(|(_, v)| v.as_str())
 }
 
+/// Decodes an HTTP/1.1 `Transfer-Encoding: chunked` body, failing when the
+/// framing is invalid or the terminating `0\r\n\r\n` chunk is missing.
+fn decode_chunked(mut raw: &[u8]) -> std::result::Result<Vec<u8>, &'static str> {
+    let mut out = Vec::new();
+    loop {
+        let crlf = raw
+            .windows(2)
+            .position(|w| w == b"\r\n")
+            .ok_or("missing chunk size line")?;
+        let size_str = std::str::from_utf8(&raw[..crlf]).map_err(|_| "non-utf8 size")?;
+        let size = usize::from_str_radix(size_str, 16).map_err(|_| "bad chunk size")?;
+        raw = &raw[crlf + 2..];
+        if size == 0 {
+            if raw == b"\r\n" {
+                return Ok(out);
+            }
+            return Err("missing terminating CRLF");
+        }
+        if raw.len() < size + 2 {
+            return Err("truncated chunk data");
+        }
+        out.extend_from_slice(&raw[..size]);
+        if &raw[size..size + 2] != b"\r\n" {
+            return Err("missing chunk trailing CRLF");
+        }
+        raw = &raw[size + 2..];
+    }
+}
+
 #[test]
 fn base64_matches_rfc_4648() {
     for (input, want) in [
@@ -552,14 +581,109 @@ fn response_is_streamed_without_buffering() {
     client.read_to_end(&mut got).unwrap();
 
     let (status, headers, body) = parse_response(&got);
-    assert_eq!(
-        (status, body.as_slice()),
-        (200, b"first\nsecond\n".as_slice())
-    );
+    assert_eq!(status, 200);
     assert_eq!(header(&headers, "x-stream"), Some("1"));
     assert_eq!(header(&headers, "connection"), Some("close"));
-    assert_eq!(header(&headers, "transfer-encoding"), None);
+    assert_eq!(header(&headers, "transfer-encoding"), Some("chunked"));
     assert_eq!(header(&headers, "content-length"), None);
+    assert_eq!(decode_chunked(&body).unwrap(), b"first\nsecond\n");
+    assert_eq!(keeper.log()[0]["bytes_out"], 13);
+}
+
+#[test]
+fn chunked_and_close_delimited_mid_body_failures_omit_final_chunk() {
+    let upstream = FakeUpstream::start(|mut stream, _| {
+        if let Some(req) = read_request(&mut stream) {
+            if req.request_line.starts_with("GET /chunked-eof ") {
+                let _ = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n6\r\nfirst\n\r\n",
+                );
+            } else if req.request_line.starts_with("GET /chunked-mid ") {
+                let _ = stream
+                    .write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n20\r\nshort");
+            } else if req.request_line.starts_with("GET /chunked-timeout ") {
+                let _ = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n6\r\nfirst\n\r\n",
+                );
+                let _ = stream.flush();
+                thread::sleep(Duration::from_secs(3));
+            } else if req.request_line.starts_with("GET /close-timeout ") {
+                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\n\r\npartial");
+                let _ = stream.flush();
+                thread::sleep(Duration::from_secs(3));
+            } else if req.request_line.starts_with("GET /close-ok ") {
+                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\n\r\nwhole");
+            } else if req.request_line.starts_with("GET /no-content ") {
+                let _ = stream.write_all(b"HTTP/1.1 204 No Content\r\nX-Empty: yes\r\n\r\n");
+            } else if req.request_line.starts_with("GET /not-modified ") {
+                let _ = stream.write_all(b"HTTP/1.1 304 Not Modified\r\nETag: \"v1\"\r\n\r\n");
+            } else if req.request_line.starts_with("HEAD /chunked-head ") {
+                let _ = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nX-Head: 1\r\n\r\n",
+                );
+            }
+        }
+    });
+    let route = json!({
+        "type": "http", "name": "stream", "secret": "tok",
+        "upstream": upstream.url(""), "timeout": 1, "allow": ["GET|HEAD /**"],
+    });
+    let keeper = TestKeeper::start(vec![route], &[("tok", b"t")]);
+
+    // Chunked upstream closing without 0\r\n\r\n: client gets Transfer-Encoding: chunked
+    // with the partial chunk and no terminating 0 chunk, so HTTP/1.1 sees truncation.
+    let (status, headers, body) = keeper.send_raw("stream", "GET /chunked-eof HTTP/1.1\r\n\r\n");
+    assert_eq!(status, 200);
+    assert_eq!(header(&headers, "transfer-encoding"), Some("chunked"));
+    assert_eq!(header(&headers, "content-length"), None);
+    assert_eq!(body, b"6\r\nfirst\n\r\n");
+    assert!(decode_chunked(&body).is_err());
+
+    // Chunked upstream closing mid-chunk: no terminating 0 chunk.
+    let (status, headers, body) = keeper.send_raw("stream", "GET /chunked-mid HTTP/1.1\r\n\r\n");
+    assert_eq!(status, 200);
+    assert_eq!(header(&headers, "transfer-encoding"), Some("chunked"));
+    assert!(decode_chunked(&body).is_err());
+
+    // Chunked upstream hitting per-read timeout mid-body: no terminating 0 chunk.
+    let (status, headers, body) =
+        keeper.send_raw("stream", "GET /chunked-timeout HTTP/1.1\r\n\r\n");
+    assert_eq!(status, 200);
+    assert_eq!(header(&headers, "transfer-encoding"), Some("chunked"));
+    assert_eq!(body, b"6\r\nfirst\n\r\n");
+    assert!(decode_chunked(&body).is_err());
+
+    // Close-delimited upstream timing out mid-body: re-chunked without final 0 chunk.
+    let (status, headers, body) = keeper.send_raw("stream", "GET /close-timeout HTTP/1.1\r\n\r\n");
+    assert_eq!(status, 200);
+    assert_eq!(header(&headers, "transfer-encoding"), Some("chunked"));
+    assert_eq!(body, b"7\r\npartial\r\n");
+    assert!(decode_chunked(&body).is_err());
+
+    // Close-delimited upstream finishing cleanly: re-chunked with terminating 0 chunk.
+    let (status, headers, body) = keeper.send_raw("stream", "GET /close-ok HTTP/1.1\r\n\r\n");
+    assert_eq!(status, 200);
+    assert_eq!(header(&headers, "transfer-encoding"), Some("chunked"));
+    assert_eq!(decode_chunked(&body).unwrap(), b"whole");
+
+    // 204, 304 and HEAD never get Transfer-Encoding: chunked or a 0 chunk body.
+    let (status, headers, body) = keeper.send_raw("stream", "GET /no-content HTTP/1.1\r\n\r\n");
+    assert_eq!(status, 204);
+    assert_eq!(header(&headers, "transfer-encoding"), None);
+    assert_eq!(header(&headers, "x-empty"), Some("yes"));
+    assert!(body.is_empty());
+
+    let (status, headers, body) = keeper.send_raw("stream", "GET /not-modified HTTP/1.1\r\n\r\n");
+    assert_eq!(status, 304);
+    assert_eq!(header(&headers, "transfer-encoding"), None);
+    assert_eq!(header(&headers, "etag"), Some("\"v1\""));
+    assert!(body.is_empty());
+
+    let (status, headers, body) = keeper.send_raw("stream", "HEAD /chunked-head HTTP/1.1\r\n\r\n");
+    assert_eq!(status, 200);
+    assert_eq!(header(&headers, "transfer-encoding"), None);
+    assert_eq!(header(&headers, "x-head"), Some("1"));
+    assert!(body.is_empty());
 }
 
 #[test]
