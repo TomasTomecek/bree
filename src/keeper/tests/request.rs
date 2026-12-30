@@ -39,18 +39,17 @@ fn heads_that_parse() {
     let text = "POST /a?b HTTP/1.1\r\nHost: h\r\nX-A: 1\r\nx-a:  2 \r\n\r\nbody";
     let (head, length) = parse(text.as_bytes()).unwrap().unwrap();
     assert_eq!(length, text.len() - 4);
-    assert_eq!((&*head.method, &*head.target), ("POST", "/a?b"));
+    assert_eq!(
+        (&*head.method, &*head.target, head.version),
+        ("POST", "/a?b", 1)
+    );
     assert_eq!(head.values("x-a"), [b"1", b"2"]);
     // Every shorter start of it is incomplete.
     for end in 0..length {
         assert_eq!(parse(&text.as_bytes()[..end]), Ok(None), "{end}");
     }
-    assert_eq!(head_of("GET / HTTP/1.0\r\n\r\n"), ("GET", "/"));
-}
-
-fn head_of(text: &str) -> (&'static str, &'static str) {
-    let h = head(text);
-    (h.method.leak(), h.target.leak())
+    let h10 = self::head("GET / HTTP/1.0\r\n\r\n");
+    assert_eq!((&*h10.method, &*h10.target, h10.version), ("GET", "/", 0));
 }
 
 #[test]

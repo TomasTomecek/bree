@@ -117,7 +117,7 @@ pub fn forward(
         }
     };
     let status = response.status().as_u16();
-    let (bytes_out, truncated) = stream_response(response, stream, timeout, &head.method);
+    let (bytes_out, truncated) = stream_response(response, stream, timeout, head);
     Ok(Outcome {
         status,
         bytes_out,
@@ -131,18 +131,19 @@ fn stream_response(
     response: ureq::http::Response<ureq::Body>,
     stream: &UnixStream,
     timeout: Duration,
-    method: &str,
+    req_head: &Head,
 ) -> (u64, bool) {
     let status = response.status().as_u16();
     let reason = response.status().canonical_reason().unwrap_or("");
-    let no_body = method == "HEAD" || matches!(status, 100..=199 | 204 | 304);
+    let no_body = req_head.method == "HEAD" || matches!(status, 100..=199 | 204 | 304);
     let has_te = response
         .headers()
         .contains_key(ureq::http::header::TRANSFER_ENCODING);
     let has_cl = response
         .headers()
         .contains_key(ureq::http::header::CONTENT_LENGTH);
-    let rechunk = !no_body && (has_te || !has_cl);
+    // RFC 9112 6.1: never send Transfer-Encoding to an HTTP/1.0 client.
+    let rechunk = req_head.version >= 1 && !no_body && (has_te || !has_cl);
     let mut head = format!("HTTP/1.1 {status} {reason}\r\n").into_bytes();
     for (name, val) in response.headers() {
         let lower = name.as_str();

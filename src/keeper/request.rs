@@ -25,6 +25,8 @@ pub struct Head {
     pub method: String,
     /// The raw target.
     pub target: String,
+    /// The HTTP/1 minor version (`0` for `HTTP/1.0`, `1` for `HTTP/1.1`).
+    pub version: u8,
     pub headers: Vec<(String, Vec<u8>)>,
 }
 
@@ -55,10 +57,15 @@ pub fn parse(buf: &[u8]) -> Result<Option<(Head, usize)>, Refusal> {
     if length > buf.len() {
         return Ok(None);
     }
+    let version = match request.version {
+        Some(v @ (0 | 1)) => v,
+        _ => return Err(bad_request("unsupported HTTP version")),
+    };
     let owned = |h: &httparse::Header| (h.name.to_ascii_lowercase(), h.value.to_vec());
     let head = Head {
         method: request.method.unwrap_or_default().to_string(),
         target: request.path.unwrap_or_default().to_string(),
+        version,
         headers: request.headers.iter().map(owned).collect(),
     };
     Ok(Some((head, length)))

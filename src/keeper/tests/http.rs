@@ -687,6 +687,55 @@ fn chunked_and_close_delimited_mid_body_failures_omit_final_chunk() {
 }
 
 #[test]
+fn http_1_0_clients_get_close_delimited_bodies_never_chunked() {
+    let upstream = FakeUpstream::start(|mut stream, _| {
+        if let Some(req) = read_request(&mut stream) {
+            if req.request_line.starts_with("GET /chunked ") {
+                let _ = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: 999\r\n\
+                      X-Stream: 1\r\n\r\n6\r\nfirst\n\r\n7\r\nsecond\n\r\n0\r\n\r\n",
+                );
+            } else if req.request_line.starts_with("GET /close ") {
+                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\n\r\nwhole");
+            } else if req.request_line.starts_with("GET /sized ") {
+                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello");
+            }
+        }
+    });
+    let route = json!({
+        "type": "http", "name": "stream", "secret": "tok",
+        "upstream": upstream.url(""), "allow": ["GET /**"],
+    });
+    let keeper = TestKeeper::start(vec![route], &[("tok", b"t")]);
+
+    // Chunked upstream for an HTTP/1.0 client: decoded and framed by close,
+    // no Transfer-Encoding and bogus Content-Length stripped (RFC 9112 6.1).
+    let (status, headers, body) = keeper.send_raw("stream", "GET /chunked HTTP/1.0\r\n\r\n");
+    assert_eq!(status, 200);
+    assert_eq!(header(&headers, "x-stream"), Some("1"));
+    assert_eq!(header(&headers, "connection"), Some("close"));
+    assert_eq!(header(&headers, "transfer-encoding"), None);
+    assert_eq!(header(&headers, "content-length"), None);
+    assert_eq!(body, b"first\nsecond\n");
+
+    // Close-delimited upstream for an HTTP/1.0 client stays close-delimited.
+    let (status, headers, body) = keeper.send_raw("stream", "GET /close HTTP/1.0\r\n\r\n");
+    assert_eq!(status, 200);
+    assert_eq!(header(&headers, "connection"), Some("close"));
+    assert_eq!(header(&headers, "transfer-encoding"), None);
+    assert_eq!(header(&headers, "content-length"), None);
+    assert_eq!(body, b"whole");
+
+    // Content-Length upstream for an HTTP/1.0 client keeps Content-Length.
+    let (status, headers, body) = keeper.send_raw("stream", "GET /sized HTTP/1.0\r\n\r\n");
+    assert_eq!(status, 200);
+    assert_eq!(header(&headers, "connection"), Some("close"));
+    assert_eq!(header(&headers, "transfer-encoding"), None);
+    assert_eq!(header(&headers, "content-length"), Some("5"));
+    assert_eq!(body, b"hello");
+}
+
+#[test]
 fn redirects_and_error_statuses_pass_through_unchanged() {
     let upstream = FakeUpstream::start(|mut stream, captured| {
         if let Some(req) = read_request(&mut stream) {
